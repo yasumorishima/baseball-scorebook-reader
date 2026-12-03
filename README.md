@@ -42,6 +42,7 @@ python -m scorebook.web        # http://127.0.0.1:8765/ で写真を上げる（
 python -m scorebook <写真> --sheet <名前> --api   # コマンドラインで 1 枚
 ```
 モデルは `claude-opus-5-5`（adaptive thinking）。返答は `runs/api-cache/` に写真の md5 で保存し、同じ写真は二度と呼びません。
+モデルを替えるときは `scorebook/read.py` の先頭と `request_body()` だけを直し、`python -m unittest scorebook.test_read` で確かめます（API は呼びません）。
 
 ## ライセンス
 MIT（`LICENSE`）。
