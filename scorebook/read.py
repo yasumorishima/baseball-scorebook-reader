@@ -17,10 +17,35 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# --- What is sent to the model: change it here only (model upgrade or retirement). ---
+# Checked without any API call by scorebook/test_read.py.
 MODEL = os.environ.get("SB_MODEL", "claude-opus-5-5")
 MAX_TOKENS = 16000
+THINKING = {"type": "adaptive"}  # budget_tokens / "enabled" are rejected (400) by Opus 5.5 and later
 EFFORT = os.environ.get("SB_EFFORT")  # low|medium|high|xhigh|max; unset = the model's default (medium on Opus 5.5)
 API_URL = "https://api.anthropic.com/v1/messages"
+
+
+def request_body(messages, system=None):
+    """Every request goes through here: model, max_tokens, thinking, effort, then the content.
+    No tools / tool_choice and no output_config.format: the replies are plain text with JSON in it."""
+    body = {"model": MODEL, "max_tokens": MAX_TOKENS, "thinking": dict(THINKING)}
+    if system is not None:
+        body["system"] = system
+    body["messages"] = messages
+    if EFFORT:
+        body["output_config"] = {"effort": EFFORT}
+    return body
+
+
+def sent_record():
+    """What is stored next to each reply as "_sent"."""
+    return {"model": MODEL, "thinking": THINKING["type"], "effort": EFFORT or "default"}
+
+
+def _image(png):
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                        "data": base64.b64encode(png).decode()}}
 
 FACTS_PROMPT = open(os.path.join(HERE, "prompts", "facts.txt"), encoding="utf-8").read()
 CORNERS_PROMPT = open(os.path.join(HERE, "prompts", "corners.txt"), encoding="utf-8").read()
@@ -34,18 +59,14 @@ KINDS = ("facts", "facts_v2", "facts_v2_unsure", "corners", "header", "lineup")
 
 
 def facts_request(png, nrows, prompt=FACTS_PROMPT):
-    img = base64.b64encode(png).decode()
-    return {
-        "model": MODEL,
-        "max_tokens": MAX_TOKENS,
-        "thinking": {"type": "adaptive"},
-        "system": [{"type": "text", "text": prompt.replace("{nrows}", "N"),
-                    "cache_control": {"type": "ephemeral"}}],
-        "messages": [{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img}},
+    return request_body(
+        [{"role": "user", "content": [
+            _image(png),
             {"type": "text", "text": "This column has N = %d batter rows (r1 .. r%d)." % (nrows, nrows)},
         ]}],
-    }
+        system=[{"type": "text", "text": prompt.replace("{nrows}", "N"),
+                 "cache_control": {"type": "ephemeral"}}],
+    )
 
 
 def facts_v2_request(png, nrows):
@@ -60,46 +81,28 @@ def facts_v2_unsure_request(png, nrows):
 
 def header_request(png, nrows=0):
     """The line-score box at the top of the sheet (one call per sheet, 2026-10-21)."""
-    img = base64.b64encode(png).decode()
-    return {
-        "model": MODEL,
-        "max_tokens": MAX_TOKENS,
-        "thinking": {"type": "adaptive"},
-        "messages": [{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img}},
-            {"type": "text", "text": HEADER_PROMPT},
-        ]}],
-    }
+    return request_body([{"role": "user", "content": [
+        _image(png),
+        {"type": "text", "text": HEADER_PROMPT},
+    ]}])
 
 
 def lineup_request(png, nrows=0):
     """The lineup columns (names, jersey numbers, substitutes): one call per sheet (2026-10-22)."""
-    img = base64.b64encode(png).decode()
-    return {
-        "model": MODEL,
-        "max_tokens": MAX_TOKENS,
-        "thinking": {"type": "adaptive"},
-        "messages": [{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img}},
-            {"type": "text", "text": LINEUP_PROMPT},
-        ]}],
-    }
+    return request_body([{"role": "user", "content": [
+        _image(png),
+        {"type": "text", "text": LINEUP_PROMPT},
+    ]}])
 
 
 REQUESTS = {"facts": facts_request, "facts_v2": facts_v2_request, "facts_v2_unsure": facts_v2_unsure_request, "header": header_request, "lineup": lineup_request}
 
 
 def corners_request(png, nrows):
-    img = base64.b64encode(png).decode()
-    return {
-        "model": MODEL,
-        "max_tokens": MAX_TOKENS,
-        "thinking": {"type": "adaptive"},
-        "messages": [{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img}},
-            {"type": "text", "text": CORNERS_PROMPT.replace("{nrows}", str(nrows))},
-        ]}],
-    }
+    return request_body([{"role": "user", "content": [
+        _image(png),
+        {"type": "text", "text": CORNERS_PROMPT.replace("{nrows}", str(nrows))},
+    ]}])
 
 
 def reply_json(resp):
@@ -183,10 +186,8 @@ class ApiReader:
                 return PARSERS.get(kind, parse_reply)(json.load(f))
         build = REQUESTS.get(kind, corners_request)
         body = build(column.png, column.nrows)
-        if EFFORT:
-            body["output_config"] = {"effort": EFFORT}
         resp = self._post(body)
-        resp["_sent"] = {"model": MODEL, "thinking": "adaptive", "effort": EFFORT or "default"}
+        resp["_sent"] = sent_record()
         with open(path, "w", encoding="utf-8") as f:
             json.dump(resp, f, ensure_ascii=False)
         self.usage.append(resp.get("usage", {}))
