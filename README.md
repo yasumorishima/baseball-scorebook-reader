@@ -1,6 +1,9 @@
 # scorebook — 紙のスコアブックを撮るだけで、試合結果と打順ごとの成績
 
-![左：スマホで撮ったスコアブック、右：読み取った回ごとの得点と打順ごとの成績](docs/img/before-after.png)
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/img/before-after-phone.png">
+  <img alt="左：スマホで撮ったスコアブック、右：読み取った回ごとの得点と打順ごとの成績" src="docs/img/before-after.png">
+</picture>
 
 手書きの野球スコアブック 1 枚の写真から、**回ごとの得点**と**打順ごとの成績**（打席・打数・安打・打点・四死球・三振・盗塁・得点・打率など）を出します。
 試合のあとに記録係が電卓で数えていた作業を、写真 1 枚・20 秒ほどにします。
@@ -10,7 +13,10 @@ Built with Claude: Japan 2026 の作品です。
 
 ## 何をしているの？（30 秒で）
 
-![① 用紙を撮る → ② 格子を見つける → ③ 1 列ずつ Claude に読ませる → ④ 成績表ができる](docs/img/how-it-works.gif)
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/img/how-it-works-phone.gif">
+  <img alt="① 用紙を撮る → ② 格子を見つける → ③ 1 列ずつ Claude に読ませる → ④ 成績表ができる" src="docs/img/how-it-works.gif">
+</picture>
 
 1. **スマホで用紙を撮る。** 斜めでも、少し暗くても大丈夫です。
 2. **マス目を見つける。** 写真の傾きを直し、「回」の列と「打順」の行を見つけます（AI ではなく画像処理）。
@@ -21,13 +27,20 @@ Built with Claude: Japan 2026 の作品です。
 
 写真を選んで「読む」を押すだけです。
 
-![写真を選んで「読む」を押す画面](docs/img/page-upload.png)
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/img/page-upload-phone.png">
+  <img alt="写真を選んで「読む」を押す画面" src="docs/img/page-upload.png">
+</picture>
 
 結果の画面です。用紙の上の得点表とも突き合わせ、**違う回には色が付きます**。AI の読みが割れたマスは「確認してほしいところ」に出るので、そこだけ用紙を見て確かめれば済みます。
 
-![結果の画面：回ごとの得点、確認してほしいマス、打順ごとの成績](docs/img/page-result.png)
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/img/page-result-phone.png">
+  <img alt="結果の画面：回ごとの得点、確認してほしいマス、打順ごとの成績" src="docs/img/page-result.png">
+</picture>
 
 - 名前の欄は自分で入れます（名前はブラウザの中だけで使い、どこにも送りません）。
+- スマホでは、成績の表は横にスライドして見ます。
 - 表は CSV で保存できます。チームのサイトの入力欄と同じ並びの表も出ます。
 
 ## どのくらい当たる？
