@@ -9,6 +9,7 @@ measured accuracy carries over.
 - corners : per cell, the marks at the 2B / 3B / home corners of the diamond
 """
 import base64
+import glob
 import json
 import os
 import re
@@ -161,20 +162,41 @@ class ReplayReader:
         if not os.path.exists(path):
             self.missing.append(path)
             return None
-        with open(path, encoding="utf-8") as f:
-            return PARSERS.get(kind, parse_reply)(json.load(f))
+        return stored_cells(path, kind)
+
+
+def stored_cells(path, kind):
+    """What a saved raw API response says; None if unusable."""
+    with open(path, encoding="utf-8") as f:
+        return PARSERS.get(kind, parse_reply)(json.load(f))
+
+
+def fully_read(cache_dir, sheet, columns, kinds=("facts_v2", "corners")):
+    """True if every one of these columns has a saved reply of each kind and none of the sheet's
+    saved replies is unusable, i.e. reading it again calls the API for nothing. An earlier reading
+    that stopped halfway (API error) leaves some columns without a reply."""
+    if not all(os.path.exists(os.path.join(cache_dir, kind, f"{sheet}_c{i}.json"))
+               for kind in kinds for i in columns):
+        return False
+    return all(stored_cells(p, kind) is not None for kind in KINDS
+               for p in glob.glob(os.path.join(cache_dir, kind, glob.escape(sheet) + "_c*.json")))
 
 
 class ApiReader:
     """Call the Anthropic API. Every raw response is saved under cache_dir,
-    so a rerun replays from disk instead of paying again."""
+    so a rerun replays from disk instead of paying again.
 
-    def __init__(self, cache_dir, api_key=None):
+    A reply that holds no usable JSON is replayed as unusable too, so that an evaluation run
+    stays as it was measured. With reread_unusable=True (the web page) it is set aside as
+    <name>.unusable<N> and the crop is read again."""
+
+    def __init__(self, cache_dir, api_key=None, reread_unusable=False):
         # cloud sessions do not pass ANTHROPIC_API_KEY through, so SCOREBOOK_API_KEY is read first
         self.key = api_key or os.environ.get("SCOREBOOK_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
         if not self.key:
             raise RuntimeError("SCOREBOOK_API_KEY / ANTHROPIC_API_KEY is not set (use --replay to run from stored replies)")
         self.cache_dir = cache_dir
+        self.reread_unusable = reread_unusable
         for kind in KINDS:
             os.makedirs(os.path.join(cache_dir, kind), exist_ok=True)
         self.usage = []
@@ -182,8 +204,13 @@ class ApiReader:
     def read(self, kind, sheet, column):
         path = os.path.join(self.cache_dir, kind, f"{sheet}_c{column.index}.json")
         if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                return PARSERS.get(kind, parse_reply)(json.load(f))
+            cells = stored_cells(path, kind)
+            if cells is not None or not self.reread_unusable:
+                return cells
+            n = 1
+            while os.path.exists(f"{path}.unusable{n}"):
+                n += 1
+            os.replace(path, f"{path}.unusable{n}")
         build = REQUESTS.get(kind, corners_request)
         body = build(column.png, column.nrows)
         resp = self._post(body)

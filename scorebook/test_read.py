@@ -7,6 +7,8 @@ current models reject with a 400.
 import importlib
 import json
 import os
+import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -62,6 +64,64 @@ class RequestBody(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         importlib.reload(read)
+
+
+def reply(text):
+    return {"content": [{"type": "text", "text": text}], "usage": {}}
+
+
+class Cache(unittest.TestCase):
+    GOOD = '{"cells": {"r1": {"pa": true}}}'
+    COL = types.SimpleNamespace(index=0, png=PNG, nrows=5)
+
+    def reader(self, d, *texts, **kw):
+        r = read.ApiReader(d, api_key="test", **kw)
+        r._post = mock.Mock(side_effect=[reply(t) for t in texts])
+        return r
+
+    def test_good_reply_is_paid_for_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            for texts in ([self.GOOD], []):
+                r = self.reader(d, *texts, reread_unusable=True)
+                self.assertEqual(r.read("facts_v2", "s", self.COL), {"r1": {"pa": True}})
+            self.assertTrue(read.fully_read(d, "s", [0], ["facts_v2"]))
+
+    def test_unusable_reply_is_read_again_and_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(self.reader(d, "sorry", reread_unusable=True).read("facts_v2", "s", self.COL))
+            self.assertFalse(read.fully_read(d, "s", [0], ["facts_v2"]))
+            self.assertIsNone(self.reader(d, "sorry again", reread_unusable=True).read("facts_v2", "s", self.COL))
+            r = self.reader(d, self.GOOD, reread_unusable=True)
+            self.assertEqual(r.read("facts_v2", "s", self.COL), {"r1": {"pa": True}})
+            self.assertTrue(read.fully_read(d, "s", [0], ["facts_v2"]))
+            self.assertEqual(sorted(os.listdir(os.path.join(d, "facts_v2"))),
+                             ["s_c0.json", "s_c0.json.unusable1", "s_c0.json.unusable2"])
+
+    def test_evaluation_runs_replay_an_unusable_reply(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(self.reader(d, "sorry").read("facts_v2", "s", self.COL))
+            r = self.reader(d)
+            self.assertIsNone(r.read("facts_v2", "s", self.COL))
+            r._post.assert_not_called()
+
+    def test_unread_sheet_is_not_fully_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(read.fully_read(d, "s", [0], ["facts_v2"]))
+
+    def test_second_reading_is_checked_under_its_own_kind(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(read.fully_read(d, "s", [0], ["facts_v2_unsure"]))
+            self.reader(d, "sorry").read("facts_v2_unsure", "s", self.COL)
+            self.assertFalse(read.fully_read(d, "s", [0], ["facts_v2_unsure"]))
+            self.reader(d, self.GOOD, reread_unusable=True).read("facts_v2_unsure", "s", self.COL)
+            self.assertTrue(read.fully_read(d, "s", [0], ["facts_v2_unsure"]))
+
+    def test_a_reading_that_stopped_halfway_is_not_fully_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.reader(d, self.GOOD).read("facts_v2", "s", self.COL)
+            self.assertTrue(read.fully_read(d, "s", [0], ["facts_v2"]))
+            self.assertFalse(read.fully_read(d, "s", [0, 1], ["facts_v2"]))
+            self.assertFalse(read.fully_read(d, "s", [0]))  # no corners yet
 
 
 if __name__ == "__main__":

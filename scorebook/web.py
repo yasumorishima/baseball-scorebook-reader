@@ -7,6 +7,7 @@ Usage (repo root):
 - Uploading a new photo calls the Anthropic API (SCOREBOOK_API_KEY or ANTHROPIC_API_KEY):
   13 calls for the columns + 1 for the line-score box, about 20 s; "read twice" doubles the column calls.
   Replies are cached under runs/api-cache/ (keyed by the photo's md5), so a reload costs nothing.
+  A reply that could not be read is asked for again when the same photo is sent again.
 
 What the page shows, and why (experiments/*/RESULTS.md, measured on cloud):
 - the line score computed from the cells AND the line score the scorer wrote in the box at the
@@ -311,7 +312,8 @@ def batting_html(res, k=0):
 def checks_html(res):
     items = []
     if res["unread_columns"]:
-        items.append("読めなかった列：" + "、".join(f"{c + 1} 列目" for c in res["unread_columns"]))
+        again = "（同じ写真をもう一度送ると、この列だけ読み直します）" if res["sheet"].startswith("upload_") else ""
+        items.append("読めなかった列：" + "、".join(f"{c + 1} 列目" for c in res["unread_columns"]) + again)
     d = res["disagreements"]
     if d is None:
         items.append("<span class=mut>2 回目の読みはありません（「2 回読む」で、読みが割れたマスを示せます）。</span>")
@@ -532,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, index_page(True, "写真がありません。"))
         if len(photos) > 2:
             return self.send(200, index_page(True, "一度に読めるのは 2 枚（1 試合の両チーム）までです。"))
-        jobs = []
+        jobs, columns = [], {}
         for k, data in enumerate(photos):
             sheet = "upload_" + hashlib.md5(data).hexdigest()[:12]
             os.makedirs(UPLOADS, exist_ok=True)
@@ -548,13 +550,15 @@ class Handler(BaseHTTPRequestHandler):
             if not 4 <= len(cols) <= 13:
                 return self.send(200, index_page(True, f"{which}回の列が {len(cols)} 本しか見つかりませんでした。撮り直してください。"))
             jobs.append((photo, sheet))
-        new = [sheet for _, sheet in jobs
-               if not os.path.exists(os.path.join(CACHE, "facts_v2", sheet + "_c0.json"))]
+            columns[sheet] = [c.index for c in cols]
+        # a photo counts toward the daily limit if either reading would call the API
+        caches = [(CACHE, ("facts_v2", "corners"))] + ([(CACHE + "-2", (SECOND_KIND,))] if twice else [])
+        new = [sheet for _, sheet in jobs if not all(read.fully_read(d, sheet, columns[sheet], k) for d, k in caches)]
         if new and sheets_today() + len(new) > DAILY_SHEETS:
             return self.send(200, index_page(True, f"今日読める枚数（{DAILY_SHEETS} 枚）を超えます。明日また試してください。"))
         sheets_today(add=len(new))
-        reader = read.ApiReader(CACHE)
-        reader2 = read.ApiReader(CACHE + "-2") if twice else None
+        reader = read.ApiReader(CACHE, reread_unusable=True)
+        reader2 = read.ApiReader(CACHE + "-2", reread_unusable=True) if twice else None
         try:
             with cf.ThreadPoolExecutor(len(jobs)) as ex:
                 results = list(ex.map(lambda j: analyse(j[0], j[1], reader, reader2, reader), jobs))
